@@ -57,6 +57,7 @@ struct qbt_stats {
     /* clock_reverts: stops undone because a wake indication arrived inside clock(false).
      * tx_refused: writes an idle UART did not take. */
     uint64_t clock_reverts, tx_refused;
+    uint64_t coex_clamps, coex_restores;
     struct qbt_discovery_stats discovery;
 };
 struct qbt_info {
@@ -84,6 +85,11 @@ int qbt_boot(struct qbt *, uint32_t baud, const uint8_t address[6]);
 int qbt_shutdown(struct qbt *);
 void qbt_get_info(const struct qbt *, struct qbt_info *);
 void qbt_get_stats(const struct qbt *, struct qbt_stats *);
+/* 2.4 GHz Wi-Fi / AWDL ch 6 coexistence: clamps LE scan parameters (0x200B & 0x2041)
+ * to window <= 10 ms (16 * 0.625 ms) and duty <= 10% passive / <= 20% active,
+ * restoring the host's last unclamped scan parameters when active clears. */
+void qbt_set_wifi_coex(struct qbt *, bool active);
+bool qbt_coex_clamp_le_scan_cmd(uint8_t *cmd, size_t len, bool coex_active);
 #ifdef __cplusplus
 }
 #endif
