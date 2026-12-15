@@ -17,7 +17,8 @@ Device: Xiaomi Pad 6S Pro (sheng), iPadOS 27.0.1 (24A446).
 
 | Path | Contents |
 | --- | --- |
-| `include/qbt.h`, `src/qbt_core.c` | Linux initialization, H4 framing and IBS on one executor |
+| `include/qbt.h`, `src/qbt_core.c` | Linux initialization, H4 framing, 2.4 GHz scan coexistence, Continuity RPA and IBS on one executor |
+| `include/qbt_rpa.h` | Freestanding FIPS-197 AES-128 `ah(IRK, prand)` RPA synthesis and 16-slot WCN7850 LE Extended Advertising tracker |
 | `include/qbt_geni.h`, `src/qbt_geni.c` | GENI SE DMA: four 2048-byte RX buffers, one 4096-byte TX buffer |
 | `include/qbt_transport.h`, `src/qbt_transport.c` | UART.SK kernel pipe, backpressure, channel lifetime and worker power requests |
 | `src/qbt_linux.c`, `shim/` | Boundary to the locked Linux sources |
@@ -56,6 +57,8 @@ report trace losses. Read the userdata tail from Recovery after the test.
 ```sh
 python3 tools/test-runtime.py
 python3 tools/test-geni.py
+python3 tools/test-coex.py
+python3 tools/test-rpa.py
 python3 tools/build-bluetool.py
 python3 tools/build-type0.py
 python3 tools/check-kernel.py /path/to/tree --record <kernel source compile record> \

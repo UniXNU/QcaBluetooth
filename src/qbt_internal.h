@@ -32,6 +32,7 @@ struct qbt {
     uint8_t coex_saved_cmd[259]; unsigned coex_saved_len;
     uint8_t coex_pending[259]; unsigned coex_pending_len;
     uint16_t coex_swallow_opcode;
+    struct qbt_rpa_engine rpa;
     uint8_t trace_command[258]; unsigned trace_command_length;
     unsigned tx_head, tx_length;
     bool service, ibs, rx_awake, clock_on;

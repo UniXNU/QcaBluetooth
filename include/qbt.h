@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "qbt_rpa.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -59,6 +60,7 @@ struct qbt_stats {
     uint64_t clock_reverts, tx_refused;
     uint64_t coex_clamps, coex_restores;
     struct qbt_discovery_stats discovery;
+    struct qbt_adv_stats adv;
 };
 struct qbt_info {
     unsigned state; /* 0 off, 1 initializing, 2 ready, 3 failed */
@@ -90,6 +92,12 @@ void qbt_get_stats(const struct qbt *, struct qbt_stats *);
  * restoring the host's last unclamped scan parameters when active clears. */
 void qbt_set_wifi_coex(struct qbt *, bool active);
 bool qbt_coex_clamp_le_scan_cmd(uint8_t *cmd, size_t len, bool coex_active);
+/* BLE Continuity multi-slot extended advertising & software RPA ah(IRK, prand) synthesis:
+ * upgrades non-connectable NRPA 0x2035 set addresses when an authentic Local_IRK has been
+ * learned from 0x2027 (QBT_RPA_AUTO, default) or seeded via qbt_set_rpa_seed_irk (QBT_RPA_SEEDED). */
+bool qbt_set_rpa_mode(struct qbt *, unsigned mode);
+unsigned qbt_get_rpa_mode(const struct qbt *);
+bool qbt_set_local_irk(struct qbt *, const uint8_t irk_le[16], bool is_seed_fallback);
 #ifdef __cplusplus
 }
 #endif
