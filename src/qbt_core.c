@@ -171,6 +171,7 @@ static void event(struct qbt *q) {
     }
     if (q->service && !q->drop) {
         discovery_event(&q->stats.discovery, e, n);
+        qbt_rpa_process_rx_event(&q->rpa, e, n, &q->stats.adv);
         q->forward[0] = 4; memcpy(q->forward + 1, e, n);
         q->forward_length = n + 1;
     } else q->stats.unmatched_events++;
@@ -180,12 +181,22 @@ struct qbt *qbt_create(const struct qbt_platform *p) {
         !p->uart_drained || !p->uart_speed || !p->uart_flow || !p->clock ||
         !p->pump || !p->wait_until || !p->receive || !p->firmware_get || !p->firmware_put) return NULL;
     struct qbt *q = p->allocate(p->context, sizeof(*q));
-    if (q) { memset(q, 0, sizeof(*q)); q->ops = *p; q->clock_on = true; q->info.baud = 115200; }
+    if (q) {
+        memset(q, 0, sizeof(*q));
+        q->ops = *p;
+        q->clock_on = true;
+        q->info.baud = 115200;
+        qbt_rpa_init(&q->rpa);
+        qbt_rpa_refresh_summary(&q->rpa, &q->stats.adv);
+    }
     return q;
 }
 void qbt_destroy(struct qbt *q) {
     if (!q) return;
-    struct qbt_platform p = q->ops; memset(q, 0, sizeof(*q)); p.release(p.context, q, sizeof(*q));
+    struct qbt_platform p = q->ops;
+    qbt_rpa_wipe(&q->rpa);
+    memset(q, 0, sizeof(*q));
+    p.release(p.context, q, sizeof(*q));
 }
 size_t qbt_receive(struct qbt *q, const uint8_t *data, size_t length) {
     if (q->info.state == 3) return 0;
@@ -311,6 +322,8 @@ static void coex_finish_cmd(struct qbt *q) {
                 q->stats.coex_clamps++;
             }
         }
+        (void)qbt_rpa_process_tx_cmd(&q->rpa, q->in_cmd + 1, q->in_cmd_len - 1u,
+                                     now(q), &q->stats.adv);
     }
     tx_ring_push(q, q->in_cmd, q->in_cmd_len);
     q->in_cmd_len = 0;
@@ -502,7 +515,24 @@ void qbt_set_service(struct qbt *q, bool enabled) {
         q->coex_saved_len = 0;
         q->coex_pending_len = 0;
         q->coex_swallow_opcode = 0;
+        for (unsigned i = 0u; i < QBT_ADV_SET_SLOTS; ++i) {
+            memset(&q->rpa.slots[i], 0, sizeof(q->rpa.slots[i]));
+        }
+        q->rpa.addr_resolution_enabled = false;
+        q->rpa.last_tx_set_addr_handle = -1;
+        qbt_rpa_refresh_summary(&q->rpa, &q->stats.adv);
     }
+}
+bool qbt_set_rpa_mode(struct qbt *q, unsigned mode) {
+    if (!q) return false;
+    return qbt_rpa_set_mode(&q->rpa, mode, &q->stats.adv);
+}
+unsigned qbt_get_rpa_mode(const struct qbt *q) {
+    return q ? q->rpa.mode : QBT_RPA_OFF;
+}
+bool qbt_set_local_irk(struct qbt *q, const uint8_t irk_le[16], bool is_seed_fallback) {
+    if (!q) return false;
+    return qbt_rpa_set_irk(&q->rpa, irk_le, is_seed_fallback, &q->stats.adv);
 }
 void qbt_rx_wake(struct qbt *q) {
     if (q->info.state == 3) return;
