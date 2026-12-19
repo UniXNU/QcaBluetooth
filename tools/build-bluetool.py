@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import plistlib
 import re
@@ -13,6 +14,7 @@ p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--output', type=Path, default=root/'out/userland')
 p.add_argument('--sdk', type=Path)
 p.add_argument('--os', choices=['ios27', 'macos27'], default='ios27')
+p.add_argument('--pagesize', choices=('4096', '16384'), default=os.environ.get('UNIXNU_PAGE_SIZE', '4096'))
 a = p.parse_args()
 SDK, TARGET = ('macosx', 'arm64e-apple-macos27.0') if a.os == 'macos27' else ('iphoneos', 'arm64e-apple-ios27.0')
 out = a.output.resolve()
@@ -25,7 +27,7 @@ cc = ['xcrun', '--sdk', SDK, 'clang', '-target', TARGET, '-isysroot', sdk,
 subprocess.run(cc, check=True)
 entitlements = out/'BlueTool.entitlements.plist'
 entitlements.write_bytes(plistlib.dumps({'com.apple.private.security.no-container': True}))
-subprocess.run(['codesign', '--force', '--sign', '-', '--pagesize', '4096', '--identifier',
+subprocess.run(['codesign', '--force', '--sign', '-', '--pagesize', a.pagesize, '--identifier',
                 'org.unixnu.bluetooth.BlueTool', '--entitlements', str(entitlements), str(binary)], check=True)
 subprocess.run(['codesign', '--verify', '--strict', str(binary)], check=True)
 detail = subprocess.run(['codesign', '--display', '--verbose=4', str(binary)], text=True, capture_output=True, check=True).stderr

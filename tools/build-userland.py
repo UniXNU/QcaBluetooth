@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import plistlib
 import re
@@ -33,6 +34,7 @@ def main():
     parser.add_argument('output',type=Path)
     parser.add_argument('--bluetoothd',type=Path,required=True)
     parser.add_argument('--os',choices=['ios27','macos27'],default='ios27')
+    parser.add_argument('--pagesize',choices=('4096','16384'),default=os.environ.get('UNIXNU_PAGE_SIZE','4096'))
     args=parser.parse_args()
     macos=args.os=='macos27'
     native=importlib.import_module('native_macos27' if macos else 'native_ios27')
@@ -48,8 +50,8 @@ def main():
     original_signature=signature(args.bluetoothd)
     (out/'report.json').unlink(missing_ok=True)
     build=out/'build';build.mkdir(exist_ok=True)
-    subprocess.run([sys.executable,root/'tools/build-bluetool.py','--output',build,'--os',args.os],check=True)
-    subprocess.run([sys.executable,root/'tools/build-type0.py','--output',build,'--os',args.os],check=True)
+    subprocess.run([sys.executable,root/'tools/build-bluetool.py','--output',build,'--os',args.os,'--pagesize',args.pagesize],check=True)
+    subprocess.run([sys.executable,root/'tools/build-type0.py','--output',build,'--os',args.os,'--pagesize',args.pagesize],check=True)
     for name in ('bin','lib','config'):(out/name).mkdir(exist_ok=True)
     for source,dest in ((build/'BlueTool',out/'bin/BlueTool'),
                         (build/'QcaBTType0.dylib',out/'lib/QcaBTType0.dylib')):
@@ -58,7 +60,7 @@ def main():
     (out/'config/com.apple.BlueTool.plist').write_bytes(plistlib.dumps(job))
     patched=image.vendor_routing().volatile_root_keys().h4_shutdown().capability_adapter()
     daemon=out/'bin/bluetoothd';daemon.write_bytes(patched.data);daemon.chmod(0o755)
-    subprocess.run(['codesign','--force','--sign','-','--pagesize','4096',
+    subprocess.run(['codesign','--force','--sign','-','--pagesize',args.pagesize,
                     '--preserve-metadata=identifier,entitlements,flags',str(daemon)],check=True)
     current_entitlements=entitlements(daemon)
     signed=signature(daemon)
