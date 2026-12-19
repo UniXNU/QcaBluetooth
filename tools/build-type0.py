@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -14,6 +15,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--output', type=Path, default=root/'out/userland')
 parser.add_argument('--sdk', type=Path)
 parser.add_argument('--os', choices=['ios27', 'macos27'], default='ios27', help='the daemon the library is built for')
+parser.add_argument('--pagesize', choices=('4096', '16384'), default=os.environ.get('UNIXNU_PAGE_SIZE', '4096'))
 args = parser.parse_args()
 MACOS = args.os == 'macos27'
 native = importlib.import_module('native_macos27' if MACOS else 'native_ios27')
@@ -33,7 +35,7 @@ command = ['xcrun','--sdk',SDK,'clang','-target',TARGET,'-isysroot',sdk,
            '-fvisibility=hidden','-fstack-protector-strong','-I',str(out)] + \
           (['-DQBT_LAYOUT_HEADER="' + HEADER + '"'] if MACOS else []) + [str(source),'-o',str(binary)]
 subprocess.run(command, check=True)
-subprocess.run(['codesign','--force','--sign','-','--pagesize','4096','--identifier',
+subprocess.run(['codesign','--force','--sign','-','--pagesize',args.pagesize,'--identifier',
                 'org.unixnu.bluetooth.Type0',str(binary)], check=True)
 subprocess.run(['codesign','--verify','--strict',str(binary)], check=True)
 detail = subprocess.run(['codesign','--display','--verbose=4',str(binary)],text=True,capture_output=True,check=True).stderr
