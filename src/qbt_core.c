@@ -25,6 +25,59 @@ static bool flush(struct qbt *q) {
     q->forward_offset = q->forward_length = 0;
     return true;
 }
+static bool flush_le_pending(struct qbt *q) {
+    while (q->le_pending_count) {
+        if (!flush(q)) return false;
+        unsigned n = q->le_pending_length[0];
+        memcpy(q->forward, q->le_pending[0], n);
+        q->forward_length = n; q->forward_offset = 0;
+        q->le_pending_count--;
+        if (q->le_pending_count) {
+            memcpy(q->le_pending[0], q->le_pending[1], sizeof(q->le_pending[0]));
+            q->le_pending_length[0] = q->le_pending_length[1];
+        }
+        if (!flush(q)) return false;
+    }
+    return true;
+}
+static bool queue_le_pending(struct qbt *q, const uint8_t *event, unsigned length) {
+    if (q->le_pending_count == 2 || length > sizeof(q->le_pending[0])) return false;
+    unsigned at = q->le_pending_count++;
+    memcpy(q->le_pending[at], event, length); q->le_pending_length[at] = (uint8_t)length;
+    return true;
+}
+static void le_reset(struct qbt *q) {
+    q->le_handle_count = 0; q->le_features_valid = false;
+    memset(q->le_ready, 0, sizeof(q->le_ready));
+    memset(q->le_features, 0, sizeof(q->le_features));
+}
+static int le_index(const struct qbt *q, uint16_t handle) {
+    handle &= 0x0fffu;
+    for (unsigned i = 0; i < q->le_handle_count; ++i)
+        if (q->le_handles[i] == handle) return (int)i;
+    return -1;
+}
+static void le_add(struct qbt *q, uint16_t handle) {
+    handle &= 0x0fffu;
+    int at = le_index(q, handle);
+    if (at >= 0) { q->le_ready[at] = 0; return; }
+    if (q->le_handle_count == sizeof(q->le_handles) / sizeof(q->le_handles[0])) return;
+    at = (int)q->le_handle_count++;
+    q->le_handles[at] = handle; q->le_ready[at] = 0;
+}
+static void le_remove(struct qbt *q, uint16_t handle) {
+    int at = le_index(q, handle);
+    if (at < 0) return;
+    q->le_handle_count--;
+    q->le_handles[at] = q->le_handles[q->le_handle_count];
+    q->le_ready[at] = q->le_ready[q->le_handle_count];
+}
+static void le_mark(struct qbt *q, uint16_t handle, uint8_t ready) {
+    int at = le_index(q, handle); if (at >= 0) q->le_ready[at] |= ready;
+}
+static uint16_t event_handle(const uint8_t *e, unsigned at) {
+    return (uint16_t)(e[at] | ((uint16_t)(e[at + 1] & 0x0fu) << 8));
+}
 /* An idle UART that takes nothing is not running (stopped engine, clock off below this layer). No completion will
  * announce when it runs again, so the write is tried again at the poll interval. */
 static size_t uart_write(struct qbt *q, uint64_t t, const uint8_t *p, size_t n) {
@@ -135,9 +188,42 @@ static size_t tx_advance(struct qbt_tx_frame *f, const uint8_t *p, size_t n,
     }
     return i;
 }
+static void le_observe(struct qbt *q, const uint8_t *e, unsigned n) {
+    if (n == 14 && e[0] == 0x0e && e[2] == 1 && e[3] == 0x03 && e[4] == 0x20 && !e[5]) {
+        memcpy(q->le_features, e + 6, 8); q->le_features_valid = true;
+    } else if (n >= 6 && e[0] == 0x3e && !e[3] &&
+               (e[2] == 0x01 || e[2] == 0x0a || e[2] == 0x29)) {
+        le_add(q, event_handle(e, 4));
+    } else if (n >= 6 && !e[2] && (e[0] == 0x05 || e[0] == 0x03 || e[0] == 0x2c)) {
+        le_remove(q, event_handle(e, 3));
+    } else if (n == 13 && e[0] == 0x3e && e[1] == 0x0b && e[2] == 0x07) {
+        le_mark(q, event_handle(e, 3), 0x01);
+    } else if (n == 8 && e[0] == 0x3e && e[1] == 0x06 && e[2] == 0x0c && !e[3]) {
+        le_mark(q, event_handle(e, 4), 0x02);
+    }
+}
+static void le_complete_ready(struct qbt *q, const uint8_t *e, unsigned n) {
+    if (n != 14 || e[0] != 0x3e || e[1] != 0x0c || e[2] != 0x04 || e[3]) return;
+    uint16_t handle = event_handle(e, 4); int at = le_index(q, handle);
+    if (at < 0) return;
+    uint8_t lo = (uint8_t)handle, hi = (uint8_t)((handle >> 8) & 0x0fu);
+    /* A passive peer can advertise DLE / 2M and leave bluetoothd waiting for
+     * events this controller never emits. Preserve real-event suppression. */
+    if ((e[6] & 0x20u) && (!q->le_features_valid || (q->le_features[0] & 0x20u)) &&
+        !(q->le_ready[at] & 0x01)) {
+        const uint8_t length_changed[14] = {4, 0x3e, 0x0b, 0x07, lo, hi,
+            0x1b, 0, 0x48, 0x01, 0x1b, 0, 0x48, 0x01};
+        if (queue_le_pending(q, length_changed, sizeof(length_changed))) q->le_ready[at] |= 0x01;
+    }
+    if ((e[7] & 0x01u) && (!q->le_features_valid || (q->le_features[1] & 0x09u)) &&
+        !(q->le_ready[at] & 0x02)) {
+        const uint8_t phy_changed[9] = {4, 0x3e, 0x06, 0x0c, 0, lo, hi, 1, 1};
+        if (queue_le_pending(q, phy_changed, sizeof(phy_changed))) q->le_ready[at] |= 0x02;
+    }
+}
 static void event(struct qbt *q) {
     const uint8_t *e = q->event; unsigned n = q->event_length;
-    trace_event(q, e, n);
+    trace_event(q, e, n); le_observe(q, e, n);
     if (n >= 3 && e[0] == 0x10) { q->stats.hardware_errors++; q->stats.last_hardware_error = e[2]; }
     /* The speed change completes after the switch, at the new rate. */
     if (n >= 5 && e[0] == 0x0e && e[3] == 0x48 && e[4] == 0xfc) q->speed_reply = true;
@@ -173,6 +259,7 @@ static void event(struct qbt *q) {
         discovery_event(&q->stats.discovery, e, n);
         q->forward[0] = 4; memcpy(q->forward + 1, e, n);
         q->forward_length = n + 1;
+        le_complete_ready(q, e, n);
     } else q->stats.unmatched_events++;
 }
 struct qbt *qbt_create(const struct qbt_platform *p) {
@@ -191,7 +278,7 @@ size_t qbt_receive(struct qbt *q, const uint8_t *data, size_t length) {
     if (q->info.state == 3) return 0;
     size_t i = 0;
     while (i < length) {
-        if (!flush(q)) break;
+        if (!flush(q) || !flush_le_pending(q)) break;
         if (!q->header_need && !q->body) {
             uint8_t b = data[i++];
             if (b == WAKE_IND) {
@@ -232,7 +319,7 @@ size_t qbt_receive(struct qbt *q, const uint8_t *data, size_t length) {
         i += n; q->body -= (unsigned)n;
         if (!q->body && q->type == 4) event(q);
     }
-    q->stats.rx_bytes += i; (void)flush(q); return i;
+    q->stats.rx_bytes += i; (void)flush(q); (void)flush_le_pending(q); return i;
 }
 /* 2.4 GHz BT/Wi-Fi coexistence clamp for LE Scan Parameters (0x200B) and
  * LE Extended Scan Parameters (0x2041). Operates on H4-stripped command bytes:
@@ -304,6 +391,13 @@ static void tx_ring_push(struct qbt *q, const uint8_t *p, size_t n) {
 static void coex_finish_cmd(struct qbt *q) {
     if (q->in_cmd_len >= 4u && q->in_cmd[0] == 1u) {
         uint16_t op = (uint16_t)(q->in_cmd[1] | ((uint16_t)q->in_cmd[2] << 8));
+        if (op == 0x0c03u) le_reset(q);
+        if (op == 0x2001u && q->in_cmd_len == 12u && (q->in_cmd[4] & 0x01u)) {
+            /* Ask for the events bluetoothd requires for LE link readiness;
+             * unsupported local capabilities remain masked. */
+            if (!q->le_features_valid || (q->le_features[0] & 0x20u)) q->in_cmd[4] |= 0x40u;
+            if (!q->le_features_valid || (q->le_features[1] & 0x09u)) q->in_cmd[5] |= 0x08u;
+        }
         if (op == 0x200bu || op == 0x2041u) {
             memcpy(q->coex_saved_cmd, q->in_cmd, q->in_cmd_len);
             q->coex_saved_len = q->in_cmd_len;
@@ -414,7 +508,7 @@ size_t qbt_transmit_capacity(const struct qbt *q) {
 }
 void qbt_step(struct qbt *q) {
     if (q->info.state == 3) return;
-    (void)flush(q);
+    (void)flush(q); (void)flush_le_pending(q);
     if (q->coex_pending_len && !q->command_length && !q->tx_frame.type && q->service && q->info.state == 2) {
         memcpy(q->command, q->coex_pending, q->coex_pending_len);
         q->command_length = q->coex_pending_len;
@@ -497,6 +591,7 @@ void qbt_set_service(struct qbt *q, bool enabled) {
         if(q->tx_frame.type){q->info.state=3;q->info.error=-ECANCELED;}
         q->drop = true;
         q->tx_head = q->tx_length = 0; q->forward_length = q->forward_offset = 0;
+        q->le_pending_count = 0; le_reset(q);
         memset(&q->in_frame, 0, sizeof(q->in_frame));
         q->in_cmd_len = 0;
         q->coex_saved_len = 0;

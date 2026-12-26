@@ -47,6 +47,12 @@ struct qbt {
     uint8_t event[258]; unsigned event_length;
     bool drop;
     uint8_t forward[QBT_CHUNK]; unsigned forward_length, forward_offset;
+    /* Some WCN controllers omit LE Data Length Change / PHY Update Complete
+     * after a successful remote-features exchange. Keep synthetic events
+     * separate so backpressure cannot reorder them ahead of the real event. */
+    uint8_t le_pending[2][14], le_pending_length[2]; unsigned le_pending_count;
+    uint16_t le_handles[8]; uint8_t le_ready[8], le_features[8];
+    unsigned le_handle_count; bool le_features_valid;
 };
 int qbt_command(struct qbt *, uint16_t, const void *, unsigned, uint8_t,
                 uint8_t *, size_t *);

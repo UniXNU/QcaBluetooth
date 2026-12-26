@@ -355,4 +355,49 @@ static void refused_write(void){
     qbt_get_stats(f->q,&stats);assert(stats.tx_refused==5);
     destroy(f);free(f);
 }
-int main(void){initialization();failures();progress_reports();speed_settle();receive_pressure();discovery();discovery_trace();sleep_and_wake();lost_wake();clock_failure();tx_ibs_boundaries();wake_during_clock_stop();refused_write();puts("PASS: original Linux WCN7850 setup, firmware/BID fallback, NVM edits, H4 fragmentation/backpressure, status failure, true timeout, partial DMA TX, IBS packet boundaries, clock/wake recovery, terminal clock faults, wake during a clock stop, refused writes and bounded discovery trace callbacks");}
+static void le_input(struct fixture *f,const uint8_t *p,size_t n){
+    size_t used=qbt_receive(f->q,p,n);assert(used==n);qbt_step(f->q);
+}
+static void le_ready_events(void){
+    struct fixture *f=calloc(1,sizeof(*f));make(f,3);assert(!boot(f));qbt_set_service(f->q,true);
+    const uint8_t local_features[]={4,0x0e,0x0c,1,0x03,0x20,0,0x3f,1,0,0,0,0,0,0};
+    le_input(f,local_features,sizeof(local_features));assert(f->q->le_features_valid);
+    const uint8_t mask[]={1,0x01,0x20,8,0x1f,0,0,0,0,0,0,0};
+    assert(!qbt_transmit(f->q,mask,sizeof(mask)));drive(f,20);
+    assert((f->tx_frame[4]&0x40)&&(f->tx_frame[5]&0x08));
+    const uint8_t connection[]={4,0x3e,0x13,0x01,0,0x0b,0,0,0,1,2,3,4,5,6,0x18,0,0,0,0xc8,0,0};
+    le_input(f,connection,sizeof(connection));assert(f->q->le_handle_count==1&&f->q->le_handles[0]==0x0b);
+    const uint8_t remote_and_acl[]={
+        4,0x3e,0x0c,0x04,0,0x0b,0,0x3d,0,0,0,0,0,0,0,
+        2,0x0b,0x20,2,0,0xaa,0xbb,
+    };
+    f->received_length=0;f->receive_room=0;
+    size_t used=qbt_receive(f->q,remote_and_acl,sizeof(remote_and_acl));
+    assert(used==15&&f->received_length==0&&f->q->le_pending_count==1);
+    f->receive_room=sizeof(f->received);qbt_step(f->q);
+    assert(f->received_length==29&&f->q->le_pending_count==0);
+    assert(!memcmp(f->received,remote_and_acl,15));
+    const uint8_t expected_length[]={4,0x3e,0x0b,0x07,0x0b,0,0x1b,0,0x48,1,0x1b,0,0x48,1};
+    assert(!memcmp(f->received+15,expected_length,sizeof(expected_length)));
+    le_input(f,remote_and_acl+15,sizeof(remote_and_acl)-15);
+    assert(f->received_length==36&&!memcmp(f->received+29,remote_and_acl+15,7));
+    /* A repeated feature reply, a real controller event, and a BLE 4.x peer
+     * must not create duplicate or unnecessary synthetic events. */
+    le_input(f,remote_and_acl,15);assert(!f->q->le_pending_count);
+    const uint8_t real_length[]={4,0x3e,0x0b,0x07,0x0b,0,0xfb,0,0x48,8,0xfb,0,0x48,8};
+    le_input(f,real_length,sizeof(real_length));le_input(f,remote_and_acl,15);
+    assert(!f->q->le_pending_count);
+    const uint8_t ble40[]={4,0x3e,0x0c,0x04,0,0x0b,0,1,0,0,0,0,0,0,0};
+    f->q->le_ready[0]=0;le_input(f,ble40,sizeof(ble40));
+    assert(!f->q->le_pending_count);
+    /* DLE and 2M PHY together preserve their required order. */
+    f->q->le_ready[0]=0;
+    const uint8_t dle_phy[]={4,0x3e,0x0c,0x04,0,0x0b,0,0x20,1,0,0,0,0,0,0};
+    f->received_length=0;f->receive_room=sizeof(f->received);le_input(f,dle_phy,sizeof(dle_phy));
+    assert(f->received_length==15+14+9&&f->received[18]==0x07&&f->received[32]==0x0c);
+    const uint8_t disconnect[]={4,0x05,4,0,0x0b,0,0x16};
+    le_input(f,disconnect,sizeof(disconnect));assert(!f->q->le_handle_count);
+    le_input(f,dle_phy,sizeof(dle_phy));assert(!f->q->le_pending_count);
+    destroy(f);free(f);
+}
+int main(void){initialization();failures();progress_reports();speed_settle();receive_pressure();discovery();discovery_trace();sleep_and_wake();lost_wake();clock_failure();tx_ibs_boundaries();wake_during_clock_stop();refused_write();le_ready_events();puts("PASS: original Linux WCN7850 setup, firmware/BID fallback, NVM edits, H4 fragmentation/backpressure, status failure, true timeout, partial DMA TX, IBS packet boundaries, clock/wake recovery, terminal clock faults, wake during a clock stop, refused writes, bounded discovery trace callbacks and ordered LE ready-event synthesis");}
