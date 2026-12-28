@@ -2,6 +2,7 @@
 #ifndef QBT_INTERNAL_H
 #define QBT_INTERNAL_H
 #include "qbt.h"
+#include "qbt_ble_adv_fixup.h"
 #ifdef KERNEL
 #include <sys/errno.h>
 #include <sys/systm.h>
@@ -32,6 +33,11 @@ struct qbt {
     uint8_t coex_saved_cmd[259]; unsigned coex_saved_len;
     uint8_t coex_pending[259]; unsigned coex_pending_len;
     uint16_t coex_swallow_opcode;
+    const qbt_stylus_adv_profile *stylus_adv_profiles;
+    unsigned stylus_adv_profile_count;
+    qbt_stylus_adv_target_fn stylus_adv_target;
+    void *stylus_adv_ctx;
+    qbt_stylus_adv_cache stylus_adv_cache;
     uint8_t trace_command[258]; unsigned trace_command_length;
     unsigned tx_head, tx_length;
     bool service, ibs, rx_awake, clock_on;

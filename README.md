@@ -5,3 +5,5 @@ Qualcomm WCN7850 Bluetooth driver for XNU over GENI UART (`btqca.c` bring-up bri
 - Supports pairing, reboot persistence, A2DP audio, BLE Continuity advertising, and 2.4 GHz Wi-Fi/AWDL LE scan coexistence pacing.
 
 Build and interface details: [documentation](https://unixnu.com/drivers/qca-bluetooth). Component sources and dependencies: [catalog](https://unixnu.com/reference/components).
+
+Boards can opt in to BLE stylus discovery with `qbt_set_stylus_adv_config` after controller startup. Run `python3 tools/test-ble-adv.py` to check default forwarding, profile selection and split H4 input.

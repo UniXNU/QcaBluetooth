@@ -2,6 +2,7 @@
 /* H4 framing and Qualcomm IBS, following Linux hci_qca and h4_recv_buf.
  * Byte storage is bounded. The executor sleeps on actual work/deadline events. */
 #include "qbt_internal.h"
+#include "qbt_ble_adv_fixup.h"
 #include <stdarg.h>
 #define SLEEP_IND 0xfe
 #define WAKE_IND 0xfd
@@ -171,9 +172,41 @@ static void event(struct qbt *q) {
     }
     if (q->service && !q->drop) {
         discovery_event(&q->stats.discovery, e, n);
-        q->forward[0] = 4; memcpy(q->forward + 1, e, n);
-        q->forward_length = n + 1;
+        q->forward[0] = 4;
+        unsigned out_len = n;
+        bool rewrote = false;
+        if (q->stylus_adv_profiles && q->stylus_adv_profile_count &&
+            n >= 4u && e[0] == 0x3eu && (e[2] == 0x02u || e[2] == 0x0du)) {
+            qbt_stylus_adv_target target = {0};
+            if (q->stylus_adv_target) {
+                uint32_t pidx = 0;
+                if (q->stylus_adv_target(q->stylus_adv_ctx, target.mac_le, &pidx)) {
+                    target.has_mac = true;
+                    target.profile_idx = pidx;
+                }
+            }
+            unsigned fixed_len = 0;
+            if (qbt_ble_adv_fixup_event(e, n, q->forward + 1,
+                                        (unsigned)(sizeof(q->forward) - 1u),
+                                        q->stylus_adv_profiles, q->stylus_adv_profile_count,
+                                        &target, &q->stylus_adv_cache, &fixed_len)) {
+                out_len = fixed_len;
+                rewrote = true;
+                q->stats.stylus_adv_rewrites++;
+            }
+        }
+        if (!rewrote) memcpy(q->forward + 1, e, n);
+        q->forward_length = out_len + 1u;
     } else q->stats.unmatched_events++;
+}
+void qbt_set_stylus_adv_config(struct qbt *q, const qbt_stylus_adv_profile *profiles,
+                               unsigned count, qbt_stylus_adv_target_fn fn, void *ctx) {
+    if (!q) return;
+    q->stylus_adv_profiles = (profiles && count) ? profiles : NULL;
+    q->stylus_adv_profile_count = (profiles && count) ? count : 0u;
+    q->stylus_adv_target = fn;
+    q->stylus_adv_ctx = ctx;
+    memset(&q->stylus_adv_cache, 0, sizeof(q->stylus_adv_cache));
 }
 struct qbt *qbt_create(const struct qbt_platform *p) {
     if (!p || !p->allocate || !p->release || !p->now_ns || !p->uart_write ||

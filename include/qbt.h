@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "qbt_ble_adv_fixup.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -58,6 +59,7 @@ struct qbt_stats {
      * tx_refused: writes an idle UART did not take. */
     uint64_t clock_reverts, tx_refused;
     uint64_t coex_clamps, coex_restores;
+    uint64_t stylus_adv_rewrites;
     struct qbt_discovery_stats discovery;
 };
 struct qbt_info {
@@ -90,6 +92,14 @@ void qbt_get_stats(const struct qbt *, struct qbt_stats *);
  * restoring the host's last unclamped scan parameters when active clears. */
 void qbt_set_wifi_coex(struct qbt *, bool active);
 bool qbt_coex_clamp_le_scan_cmd(uint8_t *cmd, size_t len, bool coex_active);
+#define QBT_STYLUS_ADV_API 1
+/* Opt-in board registration for BLE stylus ADV discoverability fixup.
+ * Register after every successful qbt_boot(), before enabling the service.
+ * Default OFF: pass a static profile table (profiles, count) and an optional
+ * dock-MAC callback (fn, ctx) to enable; pass NULL/0 to disable. */
+typedef int (*qbt_stylus_adv_target_fn)(void *ctx, uint8_t mac_le[6], uint32_t *profile_idx);
+void qbt_set_stylus_adv_config(struct qbt *, const qbt_stylus_adv_profile *profiles,
+                               unsigned count, qbt_stylus_adv_target_fn fn, void *ctx);
 #ifdef __cplusplus
 }
 #endif
