@@ -172,6 +172,9 @@ static void event(struct qbt *q) {
     if (q->service && !q->drop) {
         discovery_event(&q->stats.discovery, e, n);
         q->forward[0] = 4; memcpy(q->forward + 1, e, n);
+        /* Only the forwarded copy is rewritten; q->event keeps what the controller sent. */
+        if (qbt_clamp_le_remote_conn_param_req(q->forward + 1, n, q->le_conn_param_min_interval))
+            q->stats.le_conn_param_clamps++;
         q->forward_length = n + 1;
     } else q->stats.unmatched_events++;
 }
@@ -407,6 +410,50 @@ void qbt_set_wifi_coex(struct qbt *q, bool active) {
     } else {
         q->stats.coex_restores++;
     }
+}
+
+/* HCI_LE_Remote_Connection_Parameter_Request, H4-stripped: [0x3E, 0x0B, 0x06, handle(2),
+ * Interval_Min(2), Interval_Max(2), Max_Latency(2), Timeout(2)]. Parameter bounds are those of
+ * Core Spec Vol 4 Part E 7.8.18. */
+#define QBT_LE_INTERVAL_MIN 0x0006u
+#define QBT_LE_INTERVAL_MAX 0x0C80u
+#define QBT_LE_LATENCY_MAX 0x01F3u
+#define QBT_LE_TIMEOUT_MIN 0x000Au
+#define QBT_LE_TIMEOUT_MAX 0x0C80u
+static uint16_t le_interval_floor(uint16_t min_interval) {
+    if (min_interval && min_interval < QBT_LE_INTERVAL_MIN) return QBT_LE_INTERVAL_MIN;
+    if (min_interval > QBT_LE_INTERVAL_MAX) return QBT_LE_INTERVAL_MAX;
+    return min_interval;
+}
+bool qbt_clamp_le_remote_conn_param_req(uint8_t *evt, size_t len, uint16_t min_interval) {
+    min_interval = le_interval_floor(min_interval);
+    if (!evt || !min_interval || len != 13u || evt[0] != 0x3e || evt[1] != 0x0b || evt[2] != 0x06)
+        return false;
+    uint32_t ivl_min = evt[5] | (uint32_t)evt[6] << 8, ivl_max = evt[7] | (uint32_t)evt[8] << 8;
+    uint32_t latency = evt[9] | (uint32_t)evt[10] << 8, timeout = evt[11] | (uint32_t)evt[12] << 8;
+    if (ivl_min < QBT_LE_INTERVAL_MIN || ivl_max < ivl_min || ivl_max > QBT_LE_INTERVAL_MAX ||
+        latency > QBT_LE_LATENCY_MAX || timeout < QBT_LE_TIMEOUT_MIN || timeout > QBT_LE_TIMEOUT_MAX) return false;
+    if (ivl_min >= min_interval) return false;
+    ivl_min = min_interval; if (ivl_max < ivl_min) ivl_max = ivl_min;
+    /* Vol 4 Part E 7.8.31: Timeout * 10 ms > (1 + Max_Latency) * Interval_Max * 2.5 ms, i.e.
+     * 4 * Timeout > (1 + latency) * Interval_Max. Raise the timeout; when no valid timeout covers
+     * the latency, keep 0x0C80 and the largest latency it does cover. */
+    if (4u * timeout <= (1u + latency) * ivl_max) {
+        timeout = (1u + latency) * ivl_max / 4u + 1u;
+        if (timeout < QBT_LE_TIMEOUT_MIN) timeout = QBT_LE_TIMEOUT_MIN;
+        if (timeout > QBT_LE_TIMEOUT_MAX) {
+            timeout = QBT_LE_TIMEOUT_MAX;
+            latency = (4u * QBT_LE_TIMEOUT_MAX - 1u) / ivl_max - 1u; /* at least 2: ivl_max <= 0x0C80 */
+        }
+    }
+    evt[5] = (uint8_t)ivl_min; evt[6] = (uint8_t)(ivl_min >> 8);
+    evt[7] = (uint8_t)ivl_max; evt[8] = (uint8_t)(ivl_max >> 8);
+    evt[9] = (uint8_t)latency; evt[10] = (uint8_t)(latency >> 8);
+    evt[11] = (uint8_t)timeout; evt[12] = (uint8_t)(timeout >> 8);
+    return true;
+}
+void qbt_set_le_conn_param_min_interval(struct qbt *q, uint16_t min_interval) {
+    if (q) q->le_conn_param_min_interval = le_interval_floor(min_interval);
 }
 
 size_t qbt_transmit_capacity(const struct qbt *q) {

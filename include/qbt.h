@@ -58,6 +58,8 @@ struct qbt_stats {
      * tx_refused: writes an idle UART did not take. */
     uint64_t clock_reverts, tx_refused;
     uint64_t coex_clamps, coex_restores;
+    /* le_conn_param_clamps: remote LE connection parameter requests rewritten to the floor. */
+    uint64_t le_conn_param_clamps;
     struct qbt_discovery_stats discovery;
 };
 struct qbt_info {
@@ -90,6 +92,18 @@ void qbt_get_stats(const struct qbt *, struct qbt_stats *);
  * restoring the host's last unclamped scan parameters when active clears. */
 void qbt_set_wifi_coex(struct qbt *, bool active);
 bool qbt_coex_clamp_le_scan_cmd(uint8_t *cmd, size_t len, bool coex_active);
+#define QBT_LE_CONN_PARAM_API 1
+/* Opt-in floor for HCI_LE_Remote_Connection_Parameter_Request (0x3E/0x06) intervals in 1.25 ms
+ * units. 0 (the qbt_create default) leaves requests untouched; nonzero values are kept within
+ * 0x0006..0x0C80. A host rejecting requests below its own minimum instead of clamping them
+ * leaves the peripheral in its slow power-save interval. The board may set, change or clear (0)
+ * the floor at any time; it persists across qbt_boot, including Bluetooth off/on and recovery
+ * from a controller fault. */
+void qbt_set_le_conn_param_min_interval(struct qbt *, uint16_t min_interval);
+/* Pure helper on the H4-stripped 13-byte request: raises Interval_Min to min_interval and
+ * Interval_Max with it while keeping the supervision timeout invariant. Malformed requests
+ * are left untouched. Returns true only when bytes were rewritten. */
+bool qbt_clamp_le_remote_conn_param_req(uint8_t *evt, size_t len, uint16_t min_interval);
 #ifdef __cplusplus
 }
 #endif

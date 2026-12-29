@@ -93,7 +93,9 @@ int qbt_boot(struct qbt *q,uint32_t speed,const uint8_t address[6]) {
     struct qbt *expected=NULL;
     if(!__atomic_compare_exchange_n(&startup_owner,&expected,q,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))return -EBUSY;
     struct qbt_platform platform=q->ops;struct qbt_stats stats=q->stats;
-    memset(q,0,sizeof(*q));q->ops=platform;q->stats=stats;q->stats.tlv_sent=q->stats.tlv_acks=0;q->clock_on=true;q->info.baud=115200;q->info.state=1;
+    uint16_t le_conn_param_min_interval=q->le_conn_param_min_interval; /* board policy outlives the reset */
+    memset(q,0,sizeof(*q));q->ops=platform;q->stats=stats;q->le_conn_param_min_interval=le_conn_param_min_interval;
+    q->stats.tlv_sent=q->stats.tlv_acks=0;q->clock_on=true;q->info.baud=115200;q->info.state=1;
     struct hci_dev h={.q=q,.dev={.q=q}};struct qca_btsoc_version version;
     int e=qca_read_soc_version(&h,&version,QCA_WCN7850);
     if(!e) {

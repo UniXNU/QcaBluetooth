@@ -355,4 +355,28 @@ static void refused_write(void){
     qbt_get_stats(f->q,&stats);assert(stats.tx_refused==5);
     destroy(f);free(f);
 }
-int main(void){initialization();failures();progress_reports();speed_settle();receive_pressure();discovery();discovery_trace();sleep_and_wake();lost_wake();clock_failure();tx_ibs_boundaries();wake_during_clock_stop();refused_write();puts("PASS: original Linux WCN7850 setup, firmware/BID fallback, NVM edits, H4 fragmentation/backpressure, status failure, true timeout, partial DMA TX, IBS packet boundaries, clock/wake recovery, terminal clock faults, wake during a clock stop, refused writes and bounded discovery trace callbacks");}
+/* The LE connection parameter floor is board policy, not link state: qbt_boot resets the core for
+ * a first boot, a Bluetooth off/on cycle and recovery from a controller fault, and must keep it. */
+static void le_conn_param_floor_persists(void){
+    struct fixture *f=calloc(1,sizeof(*f));make(f,3);
+    uint8_t request[14]={4,0x3e,0x0b,0x06,1,0,6,0,8,0,5,0,0xf4,1};
+    uint8_t clamped[14]={4,0x3e,0x0b,0x06,1,0,12,0,12,0,5,0,0xf4,1};
+    assert(!f->q->le_conn_param_min_interval); /* qbt_create default */
+    qbt_set_le_conn_param_min_interval(f->q,12); /* chosen before the first boot */
+    for(unsigned cycle=0;cycle<3;cycle++){
+        if(cycle==1)assert(!qbt_shutdown(f->q)); /* Bluetooth off, then on */
+        if(cycle==2)qbt_fail(f->q,-EIO); /* controller fault, then recovery */
+        assert(!boot(f));qbt_set_service(f->q,true);
+        assert(f->q->le_conn_param_min_interval==12);
+        f->received_length=0;
+        assert(qbt_receive(f->q,request,sizeof(request))==sizeof(request));
+        assert(f->received_length==sizeof(clamped)&&!memcmp(f->received,clamped,sizeof(clamped)));
+        struct qbt_stats stats;qbt_get_stats(f->q,&stats);assert(stats.le_conn_param_clamps==cycle+1);
+    }
+    /* Cleared before a boot stays cleared after it. */
+    qbt_set_le_conn_param_min_interval(f->q,0);assert(!qbt_shutdown(f->q));assert(!boot(f));qbt_set_service(f->q,true);
+    f->received_length=0;assert(qbt_receive(f->q,request,sizeof(request))==sizeof(request));
+    assert(f->received_length==sizeof(request)&&!memcmp(f->received,request,sizeof(request)));
+    destroy(f);free(f);
+}
+int main(void){initialization();failures();progress_reports();speed_settle();receive_pressure();discovery();discovery_trace();sleep_and_wake();lost_wake();clock_failure();tx_ibs_boundaries();wake_during_clock_stop();refused_write();le_conn_param_floor_persists();puts("PASS: original Linux WCN7850 setup, firmware/BID fallback, NVM edits, H4 fragmentation/backpressure, status failure, true timeout, partial DMA TX, IBS packet boundaries, clock/wake recovery, terminal clock faults, wake during a clock stop, refused writes, bounded discovery trace callbacks and LE connection parameter floor across boot, off/on and fault recovery");}
