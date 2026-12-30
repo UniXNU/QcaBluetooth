@@ -15,10 +15,13 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--output', type=Path, default=root/'out/userland')
 parser.add_argument('--sdk', type=Path)
 parser.add_argument('--os', choices=['ios27', 'macos27'], default='ios27', help='the daemon the library is built for')
+parser.add_argument('--build', default=os.environ.get('UNIXNU_IPSW_BUILD') or None, help='locked macOS build (e.g. 26C5035r, 26C91)')
 parser.add_argument('--pagesize', choices=('4096', '16384'), default=os.environ.get('UNIXNU_PAGE_SIZE', '4096'))
 args = parser.parse_args()
 MACOS = args.os == 'macos27'
 native = importlib.import_module('native_macos27' if MACOS else 'native_ios27')
+if MACOS:
+    native.select(args.build or '26C5035r')
 layout_header, ORIGINAL_SHA256, ORIGINAL_UUID = native.layout_header, native.ORIGINAL_SHA256, native.ORIGINAL_UUID
 # iPadOS: /usr/lib through the addon's union. macOS: the path the adapter's load command names, in the addon itself.
 HEADER = 'qbt_macos27_layout.h' if MACOS else 'qbt_ios27_layout.h'
