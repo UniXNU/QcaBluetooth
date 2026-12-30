@@ -29,6 +29,13 @@ def entitlements(path):
                             check=True,capture_output=True)
     return plistlib.loads(result.stdout)
 
+def resolve_macos_build(native,bluetoothd_path,expected_build=None):
+    detected_build=native.detect_build(bluetoothd_path)
+    expected=(os.environ.get('UNIXNU_IPSW_BUILD','') if expected_build is None else expected_build).strip()
+    if expected and expected!=detected_build:
+        raise ValueError(f'bluetoothd arm64e detected build {detected_build!r} does not match UNIXNU_IPSW_BUILD={expected!r}')
+    return native.select(detected_build)
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output',type=Path)
@@ -38,20 +45,22 @@ def main():
     args=parser.parse_args()
     macos=args.os=='macos27'
     native=importlib.import_module('native_macos27' if macos else 'native_ios27')
-    NativeImage,ORIGINAL_SHA256,ORIGINAL_UUID,NATIVE_DYLIB=native.NativeImage,native.ORIGINAL_SHA256,native.ORIGINAL_UUID,native.NATIVE_DYLIB
     out=args.output.resolve();out.mkdir(parents=True,exist_ok=True)
+    macos_build=None
     if macos:
         # macOS ships a universal daemon; the adapter is for its arm64e slice, which keeps its own signature.
         thin=out/'bluetoothd.arm64e'
         subprocess.run(['lipo',str(args.bluetoothd),'-thin','arm64e','-output',str(thin)],check=True)
         args.bluetoothd=thin
+        macos_build=resolve_macos_build(native,args.bluetoothd)
+    NativeImage,ORIGINAL_SHA256,ORIGINAL_UUID,NATIVE_DYLIB=native.NativeImage,native.ORIGINAL_SHA256,native.ORIGINAL_UUID,native.NATIVE_DYLIB
     image=NativeImage(args.bluetoothd)
     original_entitlements=entitlements(args.bluetoothd)
     original_signature=signature(args.bluetoothd)
     (out/'report.json').unlink(missing_ok=True)
     build=out/'build';build.mkdir(exist_ok=True)
     subprocess.run([sys.executable,root/'tools/build-bluetool.py','--output',build,'--os',args.os,'--pagesize',args.pagesize],check=True)
-    subprocess.run([sys.executable,root/'tools/build-type0.py','--output',build,'--os',args.os,'--pagesize',args.pagesize],check=True)
+    subprocess.run([sys.executable,root/'tools/build-type0.py','--output',build,'--os',args.os,'--pagesize',args.pagesize,*(['--build',macos_build] if macos_build else [])],check=True)
     for name in ('bin','lib','config'):(out/name).mkdir(exist_ok=True)
     for source,dest in ((build/'BlueTool',out/'bin/BlueTool'),
                         (build/'QcaBTType0.dylib',out/'lib/QcaBTType0.dylib')):
